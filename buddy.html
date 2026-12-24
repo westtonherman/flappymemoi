@@ -1,0 +1,917 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<title>Buddy Hop</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Press+Start+2P&display=swap" rel="stylesheet">
+<!-- PeerJS: connects the two browsers directly (no game server needed). Second line is a backup copy. -->
+<script src="https://unpkg.com/peerjs@1.5.5/dist/peerjs.min.js"></script>
+<script>window.Peer || document.write('<script src="https://cdn.jsdelivr.net/npm/peerjs@1.5.5/dist/peerjs.min.js"><\/script>')</script>
+<style>
+  html, body { margin: 0; height: 100%; background: #2b2140; overflow: hidden; touch-action: none; }
+  body { display: flex; align-items: center; justify-content: center; }
+  #wrap { --w: min(100vw, calc(100vh * 16 / 9)); --w: min(100vw, calc(100dvh * 16 / 9)); position: relative; width: var(--w); aspect-ratio: 16 / 9;
+    font-family: 'Press Start 2P', ui-monospace, monospace; font-size: calc(var(--w) * 0.0155); color: #3a2c55;
+    user-select: none; -webkit-user-select: none; }
+  canvas { display: block; width: 100%; height: 100%; image-rendering: pixelated; }
+  [hidden] { display: none !important; }
+  .panel { position: absolute; left: 0; right: 0; display: flex; flex-direction: column; align-items: center; gap: 1.5em; pointer-events: none; }
+  .panel > * { pointer-events: auto; }
+  .row { display: flex; gap: 0.9em; align-items: center; }
+  .btn, #codeIn { font: inherit; border: 0; border-radius: 0; color: #fff; background: #6d5791; padding: 0.85em 1.2em; cursor: pointer; text-transform: uppercase;
+    box-shadow: 0 0 0 0.25em #3a2c55, 0 0.55em 0 0.25em #3a2c55; }
+  .btn:hover { filter: brightness(1.1); }
+  .btn:active { transform: translateY(0.3em); box-shadow: 0 0 0 0.25em #3a2c55, 0 0.25em 0 0.25em #3a2c55; }
+  .btn:focus-visible, #codeIn:focus-visible { outline: 0.25em solid #f2b01e; outline-offset: 0.35em; }
+  .btn.red { background: #e5484d; } .btn.blue { background: #2f7de1; }
+  #codeIn { width: 5.4em; background: #fffaf0; color: #3a2c55; text-align: center; cursor: text; }
+  #codeIn::placeholder { color: #9b8bb5; }
+  .msg { min-height: 1em; text-align: center; color: #b3262c; line-height: 1.5; }
+  #menu { top: 38%; } #room { top: 66%; } #levels { top: 27%; } #end { top: 76%; }
+  #keys { font-size: 0.72em; line-height: 2; text-align: center; }
+  #grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 1.5em 1em; }
+  #grid .btn { font-size: 0.72em; padding: 1.1em 0.6em; min-width: 17em; }
+  #grid .btn.done { background: #23895a; }
+  #grid .btn:disabled { cursor: default; opacity: .75; filter: none; }
+  #hud { position: absolute; top: 1.5%; right: 1.2%; display: flex; gap: 0.7em; }
+  #hud .btn { font-size: 0.65em; padding: 0.7em 0.9em; }
+  #touch { position: fixed; left: 0; right: 0; bottom: 3%; display: flex; justify-content: space-between; align-items: flex-end; padding: 0 2.5%; pointer-events: none; }
+  #touch > div { display: flex; gap: 1em; align-items: flex-end; }
+  #touch button { pointer-events: auto; touch-action: none; font: inherit; font-size: 1.2em; color: #fff; border: 0; width: 5em; height: 5em; border-radius: 50%;
+    background: rgba(58,44,85,.42); }
+  #touch button.small { width: 3.4em; height: 3.4em; font-size: 0.95em; }
+  #touch button.on { background: rgba(242,176,30,.75); }
+</style>
+</head>
+<body>
+<div id="wrap">
+  <canvas id="game" width="320" height="180"></canvas>
+
+  <div id="menu" class="panel">
+    <button class="btn red" id="bHost">Host a room</button>
+    <div class="row">
+      <input id="codeIn" maxlength="4" placeholder="CODE" aria-label="Room code" autocomplete="off" autocapitalize="characters" spellcheck="false">
+      <button class="btn blue" id="bJoin">Join friend</button>
+    </div>
+    <button class="btn" id="bLocal">2 players, 1 keyboard</button>
+    <div class="msg" id="menuMsg"></div>
+    <div id="keys">ONLINE: ARROWS OR A D TO MOVE, UP / W / SPACE TO JUMP<br>1 KEYBOARD: RED A D W &nbsp; BLUE ARROWS</div>
+  </div>
+
+  <div id="room" class="panel" hidden>
+    <div class="row"><button class="btn blue" id="bCopy">Copy invite</button><button class="btn" id="bLeave">Leave</button></div>
+    <div class="msg" id="roomMsg"></div>
+  </div>
+
+  <div id="levels" class="panel" hidden>
+    <div id="grid"></div>
+    <div class="row"><div id="levMsg"></div><button class="btn" id="bLeave2">Leave</button></div>
+  </div>
+
+  <div id="end" class="panel" hidden><button class="btn red" id="bAgain">Pick a level</button></div>
+
+  <div id="hud" hidden><button class="btn" id="bRetry">Retry</button><button class="btn" id="bLevels">Levels</button></div>
+
+  <div id="touch" hidden>
+    <div><button data-b="1" aria-label="Left">&#9664;</button><button data-b="2" aria-label="Right">&#9654;</button></div>
+    <div><button class="small" data-say="4">GO!</button><button data-b="4" aria-label="Jump">&#9650;</button></div>
+  </div>
+</div>
+<script>
+// ===================== GAME RULES (no drawing in here) =====================
+// Both browsers run this same code on the same button presses, so it must give the same
+// answer every time: no Math.random, no clocks, no sin/cos.
+const Sim = (() => {
+  const T = 10, ROWS = 18;                 // tile size in pixels, rows on screen
+  const PW = 10, PH = 12;                  // player size
+  const RUN = 1.4, ACC = 0.28, GRAV = 0.22, JUMP = 3.4, MAXFALL = 4, SPRING = 5.25;
+  const COYOTE = 5, BUFFER = 6, PUSH = 0.6, SPREAD = 300;
+  const LEFT = 1, RIGHT = 2, JUMPB = 4, RESTART = 8;   // button bits
+
+  // ---------- Levels ----------
+  // All numbers are in tiles. The floor is row 16. b = blocks of tiles [kind, x, y, width, height].
+  //   '#' wall   '^' spikes   'r'/'b' solid only for red/blue   'R'/'B' goo only red/blue can touch
+  // o = things that do something: block, btn, gate, lift, spring, saw. "by" lists the buttons that work it.
+  const FL = (x, w) => ['#', x, 16, w, 2];
+  const LEVELS = [
+    { n: 'BOOST', hint: 'STAND ON YOUR FRIEND TO REACH THE KEY', w: 32,
+      b: [FL(0, 32), ['#', 13, 13, 6, 1]], o: [], p: [[3, 15], [6, 15]], key: [15, 12], door: [28, 14] },
+
+    { n: 'HOLD THE DOOR', hint: 'BUTTONS OPEN GATES OF THE SAME COLOR', w: 40,
+      b: [FL(0, 40), ['#', 14, 0, 1, 13], ['#', 21, 13, 4, 1], ['#', 28, 0, 1, 13]],
+      o: [{ t: 'btn', id: 'a', x: 8, y: 15, w: 2 }, { t: 'btn', id: 'b', g: 'a', x: 17, y: 15, w: 2 }, { t: 'gate', by: 'ab', x: 14, y: 13, w: 1, h: 3 },
+          { t: 'btn', id: 'c', x: 22, y: 12, w: 2 }, { t: 'btn', id: 'd', g: 'c', x: 31, y: 15, w: 2 }, { t: 'gate', by: 'cd', x: 28, y: 13, w: 1, h: 3 }],
+      p: [[2, 15], [5, 15]], key: [34, 13], door: [36, 14] },
+
+    { n: 'HEAVE HO', hint: 'BLOCKS SAY HOW MANY PUSHERS THEY NEED', w: 36,
+      b: [FL(0, 36), ['#', 18, 12, 18, 4], ['#', 25, 9, 3, 1]],
+      o: [{ t: 'block', need: 2, x: 8, y: 14, w: 2, h: 2 }], p: [[2, 15], [5, 15]], key: [26, 8], door: [32, 10] },
+
+    { n: 'ALL ABOARD', hint: 'LIFTS WAIT FOR EVERYONE', w: 34,
+      b: [FL(0, 34), ['#', 10, 6, 4, 10], ['#', 27, 6, 7, 10], ['^', 14, 15, 13, 1]],
+      o: [{ t: 'lift', need: 2, x: 5, y: 15, w: 4, h: 1, dx: 0, dy: -9 }, { t: 'lift', need: 2, x: 14, y: 6, w: 4, h: 1, dx: 9, dy: 0 }],
+      p: [[1, 15], [3, 15]], key: [21, 3], door: [30, 4] },
+
+    { n: 'TRUE COLORS', hint: 'YOUR COLOR IS SOLID ONLY FOR YOU', w: 52,
+      b: [FL(0, 52), ['^', 10, 15, 14, 1], ['r', 11, 14, 2, 1], ['r', 15, 13, 3, 1], ['r', 20, 14, 2, 1], ['b', 13, 14, 2, 1], ['b', 18, 14, 2, 1],
+          ['#', 32, 0, 1, 10], ['r', 32, 13, 1, 3], ['#', 28, 13, 4, 1], ['#', 42, 0, 1, 10], ['b', 42, 13, 1, 3], ['#', 38, 13, 4, 1]],
+      o: [{ t: 'btn', id: 'a', x: 34, y: 15, w: 2 }, { t: 'gate', by: 'a', x: 32, y: 10, w: 1, h: 3 },
+          { t: 'btn', id: 'b', x: 44, y: 15, w: 2 }, { t: 'gate', by: 'b', x: 42, y: 10, w: 1, h: 3 }],
+      p: [[2, 15], [5, 15]], key: [46, 12], door: [49, 14] },
+
+    { n: 'ROCKET', hint: 'JUMP OFF A FRIEND WHO IS JUMPING', w: 36,
+      b: [FL(0, 36), ['#', 16, 11, 20, 5]],
+      o: [{ t: 'btn', id: 'a', x: 20, y: 10, w: 2 }, { t: 'lift', by: 'a', x: 13, y: 15, w: 3, h: 1, dx: 0, dy: -4 }],
+      p: [[3, 15], [6, 15]], key: [27, 4], door: [32, 9] },
+
+    { n: 'TIED UP', hint: 'YOU ARE ROPED TOGETHER. COUNT TO 3', w: 56, rope: 46,
+      b: [FL(0, 8), ['#', 11, 15, 3, 3], ['#', 17, 14, 3, 4], ['#', 24, 16, 10, 2], ['#', 38, 15, 3, 3], ['#', 44, 16, 12, 2]],
+      o: [{ t: 'saw', x: 29, y: 8, dx: 0, dy: 7, per: 200 }], p: [[2, 15], [4, 15]], key: [39, 12], door: [52, 14] },
+
+    { n: 'ONE BODY', hint: 'RED RUNS. BLUE JUMPS. GOOD LUCK', w: 42, shared: true,
+      b: [FL(0, 16), ['^', 8, 15, 2, 1], ['#', 13, 14, 3, 2], ['#', 19, 13, 3, 1], ['#', 25, 11, 3, 1], ['#', 29, 16, 13, 2], ['^', 32, 15, 1, 1]],
+      o: [{ t: 'saw', x: 35, y: 9, dx: 0, dy: 6, per: 170 }], p: [[3, 15], [3, 15]], key: [26, 9], door: [38, 14] },
+
+    { n: 'SPRING BREAK', hint: 'WATCH OUT FOR THE SAWS', w: 44,
+      b: [FL(0, 44), ['#', 11, 11, 5, 5], ['#', 23, 11, 3, 1], ['#', 28, 0, 1, 13]],
+      o: [{ t: 'spring', x: 8, y: 15 }, { t: 'spring', x: 21, y: 15 }, { t: 'saw', x: 18, y: 14, dx: 0, dy: -9, per: 190 },
+          { t: 'btn', id: 'a', x: 23, y: 10, w: 2 }, { t: 'btn', id: 'b', g: 'a', x: 30, y: 15, w: 2 }, { t: 'gate', by: 'ab', x: 28, y: 13, w: 1, h: 3 },
+          { t: 'spring', x: 35, y: 15 }], p: [[2, 15], [5, 15]], key: [35, 9], door: [40, 14] },
+
+    { n: 'PIGGYBACK', hint: 'RED IS SAFE IN RED GOO. BLUE IN BLUE', w: 54,
+      b: [FL(0, 54), ['R', 8, 15, 10, 1], ['B', 22, 15, 10, 1], ['R', 36, 15, 11, 1]], o: [],
+      p: [[2, 15], [5, 15]], key: [41, 12], door: [50, 14] },
+
+    { n: 'RUN!', hint: 'DO NOT LOOK BACK', w: 108, chase: { from: -70, v: 0.62 },
+      b: [FL(0, 34), ['#', 12, 14, 3, 2], ['#', 24, 0, 1, 13], ['#', 37, 15, 3, 3], ['#', 43, 14, 3, 4], ['#', 49, 16, 16, 2], ['#', 57, 0, 1, 13],
+          ['#', 65, 16, 2, 2], ['r', 69, 15, 2, 1], ['b', 69, 13, 2, 1], ['r', 73, 14, 2, 1], ['b', 73, 12, 2, 1], ['#', 77, 16, 31, 2],
+          ['^', 82, 15, 2, 1], ['#', 90, 0, 1, 13]],
+      o: [{ t: 'btn', id: 'a', x: 20, y: 15, w: 2 }, { t: 'btn', id: 'b', g: 'a', x: 26, y: 15, w: 2 }, { t: 'gate', by: 'ab', x: 24, y: 13, w: 1, h: 3 },
+          { t: 'btn', id: 'c', need: 2, once: 1, x: 52, y: 15, w: 3 }, { t: 'gate', by: 'c', x: 57, y: 13, w: 1, h: 3 },
+          { t: 'btn', id: 'd', x: 86, y: 15, w: 2 }, { t: 'btn', id: 'e', g: 'd', x: 92, y: 15, w: 2 }, { t: 'gate', by: 'de', x: 90, y: 13, w: 1, h: 3 }],
+      p: [[4, 15], [7, 15]], key: [97, 13], door: [103, 14] },
+
+    { n: 'BEST FRIENDS', hint: 'EVERYTHING YOU LEARNED', w: 80,
+      b: [FL(0, 80), ['#', 14, 12, 6, 4], ['B', 23, 15, 9, 1], ['#', 41, 7, 4, 9], ['#', 49, 13, 4, 1], ['#', 53, 0, 1, 10], ['b', 53, 13, 1, 3], ['#', 66, 0, 1, 13]],
+      o: [{ t: 'block', need: 2, x: 7, y: 14, w: 2, h: 2 }, { t: 'lift', need: 2, x: 36, y: 15, w: 4, h: 1, dx: 0, dy: -8 },
+          { t: 'btn', id: 'a', x: 55, y: 15, w: 2 }, { t: 'gate', by: 'a', x: 53, y: 10, w: 1, h: 3 },
+          { t: 'spring', x: 60, y: 15 }, { t: 'btn', id: 'b', need: 2, x: 62, y: 15, w: 2, once: 1 }, { t: 'gate', by: 'b', x: 66, y: 13, w: 1, h: 3 },
+          { t: 'saw', x: 70, y: 8, dx: 0, dy: 7, per: 180 }],
+      p: [[1, 15], [4, 15]], key: [60, 9], door: [75, 14] },
+  ];
+
+  for (const L of LEVELS) {
+    L.pw = L.w * T;
+    L.grid = new Array(L.w * ROWS).fill('');
+    for (const [c, x, y, w, h] of L.b)
+      for (let j = y; j < y + h; j++) for (let i = x; i < x + w; i++) L.grid[j * L.w + i] = c;
+    L.pow = {};                       // button id -> color group (matches its gate)
+    let n = 0;
+    for (const o of L.o) if (o.t === 'btn') L.pow[o.id] = o.g ? L.pow[o.g] : n++;
+  }
+
+  // ---------- State ----------
+  function newLevel(lvl, keep) {
+    const L = LEVELS[lvl];
+    return {
+      f: 0, lvl, phase: 'play', pt: 0, deaths: keep ? keep.deaths : 0, time: keep ? keep.time : 0,
+      p: L.p.map(([x, y]) => ({ x: x * T, y: y * T + T - PH, rx: 0, ry: 0, vx: 0, vy: 0, face: 1, gr: 1, coy: 0, buf: 0, held: 1, jmp: 0, in: 0 })),
+      key: { x: L.key[0] * T, y: L.key[1] * T, by: -1 }, open: 0, on: {},
+      o: L.o.map(o => o.t === 'block' ? { x: o.x * T, y: o.y * T, r: 0, vy: 0, n: 0 }
+        : o.t === 'lift' ? { x: o.x * T, y: o.y * T, n: 0 }
+        : o.t === 'gate' ? { open: 0 } : o.t === 'btn' ? { n: 0, on: 0 } : { hit: 0 }),
+      ev: keep ? keep.ev : { jump: 0, key: 0, door: 0, btn: 0, die: 0, win: 0, spring: 0, enter: 0, land: 0 },
+    };
+  }
+  const active = (S, i) => !S.p[i].in && !(i === 1 && LEVELS[S.lvl].shared);
+  const over = (ax, ay, aw, ah, bx, by, bw, bh) => ax < bx + bw && ax + aw > bx && ay < by + bh && ay + ah > by;
+
+  // Is there something solid here? "who" is a player number, or 100 + object number.
+  function hit(S, who, x, y, w, h) {
+    const L = LEVELS[S.lvl];
+    if (x < 0 || x + w > L.pw) return true;
+    const y1 = Math.min(ROWS - 1, Math.floor((y + h - 1) / T)), x1 = Math.floor((x + w - 1) / T);
+    for (let j = Math.max(0, Math.floor(y / T)); j <= y1; j++)
+      for (let i = Math.floor(x / T); i <= x1; i++) {
+        const c = L.grid[j * L.w + i];
+        if (c === '#' || (c === 'r' && who !== 1) || (c === 'b' && who !== 0)) return true;
+      }
+    for (let k = 0; k < L.o.length; k++) {
+      if (who === 100 + k) continue;
+      const d = L.o[k], o = S.o[k];
+      if (d.t === 'gate') { if (!o.open && over(x, y, w, h, d.x * T, d.y * T, d.w * T, d.h * T)) return true; }
+      else if (d.t === 'lift' || d.t === 'block') { if (over(x, y, w, h, o.x, o.y, d.w * T, d.h * T)) return true; }
+    }
+    for (let i = 0; i < 2; i++)
+      if (who !== i && active(S, i) && over(x, y, w, h, S.p[i].x, S.p[i].y, PW, PH)) return true;
+    return false;
+  }
+  const body = (S, who) => who < 100 ? { b: S.p[who], w: PW, h: PH }
+    : { b: S.o[who - 100], w: LEVELS[S.lvl].o[who - 100].w * T, h: LEVELS[S.lvl].o[who - 100].h * T };
+
+  // Everyone standing on top of a thing
+  function riders(S, who) {
+    const { b, w } = body(S, who), out = [], L = LEVELS[S.lvl];
+    for (let i = 0; i < 2; i++) {
+      const p = S.p[i];
+      if (i !== who && active(S, i) && p.y + PH === b.y && p.x < b.x + w && p.x + PW > b.x && p.vy >= 0) out.push(i);
+    }
+    for (let k = 0; k < L.o.length; k++) {
+      const o = S.o[k];
+      if (L.o[k].t === 'block' && 100 + k !== who && o.y + L.o[k].h * T === b.y && o.x < b.x + w && o.x + L.o[k].w * T > b.x) out.push(100 + k);
+    }
+    return out;
+  }
+  function stepX(S, who, d) {
+    const { b, w, h } = body(S, who);
+    if (hit(S, who, b.x + d, b.y, w, h)) return false;
+    if (who < 100 && active(S, 0) && active(S, 1)) {           // stay on one screen
+      const q = S.p[1 - who];
+      if (Math.abs(b.x + d - q.x) > SPREAD && Math.abs(b.x + d - q.x) > Math.abs(b.x - q.x)) return false;
+    }
+    const rs = riders(S, who);
+    b.x += d;
+    for (const r of rs) stepX(S, r, d);
+    return true;
+  }
+  function stepY(S, who, d) {
+    const { b, w, h } = body(S, who), rs = riders(S, who);
+    if (d < 0) for (const r of rs) stepY(S, r, -1);            // lift whoever is on top first
+    if (hit(S, who, b.x, b.y + d, w, h)) return false;
+    b.y += d;
+    if (d > 0) for (const r of rs) stepY(S, r, 1);
+    return true;
+  }
+  function moveLift(S, k, dx, dy) {
+    const who = 100 + k, { b, w, h } = body(S, who), rs = riders(S, who);
+    if (dy < 0) for (const r of rs) if (!stepY(S, r, -1)) return;
+    if (dx) for (let i = 0; i < 2; i++)                        // shove players standing in the way
+      if (active(S, i) && over(b.x + dx, b.y, w, h, S.p[i].x, S.p[i].y, PW, PH)) stepX(S, i, dx);
+    if (hit(S, who, b.x + dx, b.y + dy, w, h)) return;
+    b.x += dx; b.y += dy;
+    for (const r of rs) { if (dx) stepX(S, r, dx); if (dy > 0) stepY(S, r, 1); }
+  }
+
+  const tri = (t, per) => { const m = t % per, h = per / 2; return m < h ? m / h : 2 - m / h; };
+  function sawPos(S, d) { const k = tri(S.f, d.per); return [d.x * T + 5 + d.dx * T * k, d.y * T + 5 + d.dy * T * k]; }
+  const chaseX = S => { const c = LEVELS[S.lvl].chase; return c ? c.from + c.v * S.f : -1e6; };
+
+  function die(S) { if (S.phase === 'play') { S.phase = 'dead'; S.pt = 0; S.deaths++; S.ev.die++; } }
+
+  // ---------- One frame (1/60 s). a and b are the two players' button bits. ----------
+  function step(S, a, b) {
+    const L = LEVELS[S.lvl];
+    S.pt++;
+    if (S.phase === 'dead') return S.pt > 45 ? newLevel(S.lvl, S) : S;
+    if (S.phase === 'win') {
+      if (S.pt <= 100) return S;
+      if (S.lvl + 1 < LEVELS.length) return newLevel(S.lvl + 1, S);
+      S.phase = 'end'; S.pt = 0; return S;
+    }
+    if (S.phase === 'end') return S;
+    S.f++; S.time++;
+    if (((a | b) & RESTART) && S.f > 30) return newLevel(S.lvl, S);
+
+    const inp = L.shared ? [(a & 3) | (b & JUMPB), 0] : [a, b];
+
+    // --- Decide what each player wants to do
+    for (let i = 0; i < 2; i++) {
+      const p = S.p[i], v = inp[i], j = v & JUMPB ? 1 : 0, press = j && !p.held;
+      p.held = j;
+      if (p.in) {
+        if (press && !hit(S, i, p.x, p.y, PW, PH)) { p.in = 0; p.vy = 0; S.ev.enter++; }
+        continue;
+      }
+      if (!active(S, i)) continue;
+      const dir = (v & RIGHT ? 1 : 0) - (v & LEFT ? 1 : 0);
+      if (dir) p.face = dir;
+      const want = dir * RUN;
+      p.vx = p.vx < want ? Math.min(want, p.vx + ACC) : Math.max(want, p.vx - ACC);
+      const was = p.gr;
+      p.gr = p.vy >= 0 && hit(S, i, p.x, p.y + 1, PW, PH) ? 1 : 0;
+      if (p.gr && !was) S.ev.land++;
+      if (p.gr) { p.coy = COYOTE; p.jmp = 0; p.vy = 0; p.ry = 0; } else if (p.coy) p.coy--;
+      if (press) p.buf = BUFFER; else if (p.buf) p.buf--;
+      if (press && p.gr && S.open && atDoor(L, p)) { p.in = 1; p.buf = 0; p.vx = 0; S.ev.enter++; continue; }
+      if (p.buf && p.coy) { p.vy = -JUMP; p.jmp = 1; p.buf = p.coy = p.gr = 0; S.ev.jump++; }
+      if (!p.gr) p.vy = Math.min(MAXFALL, p.vy + GRAV);
+      if (p.jmp && !j && p.vy < -1.5) p.vy = -1.5;              // let go early for a small hop
+    }
+
+    // --- Lifts
+    for (let k = 0; k < L.o.length; k++) {
+      const d = L.o[k], o = S.o[k];
+      if (d.t !== 'lift') continue;
+      let n = 0;
+      for (const r of riders(S, 100 + k)) { if (r < 100) { n++; for (const q of riders(S, r)) if (q < 100) n++; } }
+      o.n = n;
+      const go = d.by ? S.on[d.by] : n >= d.need ? 1 : n ? -1 : 0;   // -1 = wait where it is
+      if (go === -1) continue;
+      const tx = (d.x + (go ? d.dx : 0)) * T, ty = (d.y + (go ? d.dy : 0)) * T;
+      moveLift(S, k, Math.sign(tx - o.x), 0);
+      moveLift(S, k, 0, Math.sign(ty - o.y));
+    }
+
+    // --- Push blocks
+    for (let k = 0; k < L.o.length; k++) {
+      const d = L.o[k], o = S.o[k];
+      if (d.t !== 'block') continue;
+      const w = d.w * T, h = d.h * T;
+      let best = 0, bd = 0;
+      for (const dir of [1, -1]) {
+        const want = dir > 0 ? RIGHT : LEFT, pushing = [];
+        const touching = i => S.p[i].y < o.y + h && S.p[i].y + PH > o.y && (dir > 0 ? S.p[i].x + PW === o.x : S.p[i].x === o.x + w);
+        for (let i = 0; i < 2; i++) if (active(S, i) && (inp[i] & want) && touching(i)) pushing.push(i);
+        if (pushing.length === 1) {                            // a friend pushing from behind counts too
+          const q = 1 - pushing[0], p = S.p[pushing[0]], z = S.p[q];
+          if (active(S, q) && (inp[q] & want) && Math.abs(z.y - p.y) < PH && Math.abs(p.x - z.x - dir * PW) <= 2) pushing.push(q);
+        }
+        if (pushing.length > best) { best = pushing.length; bd = dir; }
+      }
+      o.n = best;
+      if (best >= d.need) { o.r += PUSH; if (o.r >= 1) { o.r -= 1; stepX(S, 100 + k, bd); } } else o.r = 0;
+      o.vy = Math.min(MAXFALL, o.vy + GRAV);
+      for (let s = Math.floor(o.vy + 0.5); s > 0; s--) if (!stepY(S, 100 + k, 1)) { o.vy = 0; break; }
+    }
+
+    // --- Move players. Whoever is in front goes first so friends don't bump.
+    const ord = (S.p[0].x - S.p[1].x) * (S.p[0].vx + S.p[1].vx) >= 0 ? [0, 1] : [1, 0];
+    for (const i of ord) {
+      const p = S.p[i];
+      if (!active(S, i)) continue;
+      p.rx += p.vx;
+      let n = Math.trunc(p.rx); p.rx -= n;
+      for (; n; n -= Math.sign(n)) if (!stepX(S, i, Math.sign(n))) { p.rx = 0; break; }
+    }
+    for (let i = 0; i < 2; i++) {
+      const p = S.p[i];
+      if (!active(S, i)) continue;
+      p.ry += p.vy;
+      let n = Math.trunc(p.ry); p.ry -= n;
+      for (; n; n -= Math.sign(n)) if (!stepY(S, i, Math.sign(n))) { p.vy = 0; p.ry = 0; break; }
+    }
+
+    // --- Rope
+    if (L.rope && active(S, 0) && active(S, 1)) {
+      const A = S.p[0], B = S.p[1];
+      for (let k = 0; k < 8; k++) {
+        const dx = B.x - A.x, dy = B.y - A.y;
+        if (dx * dx + dy * dy <= L.rope * L.rope) break;
+        // pull along the longer side; whoever is in the air gets pulled first
+        const ax = Math.abs(dx) >= Math.abs(dy), f = ax ? stepX : stepY, s = Math.sign(ax ? dx : dy);
+        const first = A.gr && !B.gr ? 1 : B.gr && !A.gr ? 0 : k & 1;
+        const pull = i => f(S, i, i ? -s : s);
+        const moved = pull(first) || pull(1 - first);
+        const q = S.p[first];
+        if (!ax && q.vy * (first ? s : -s) > 0) q.vy = 0;
+        if (!moved) break;
+      }
+    }
+
+    // --- Buttons and gates
+    const on = {};
+    for (let k = 0; k < L.o.length; k++) {
+      const d = L.o[k], o = S.o[k];
+      if (d.t !== 'btn') continue;
+      const bx = d.x * T, by = d.y * T, w = d.w * T, need = d.need || 1, cnt = [0, 0];
+      for (let i = 0; i < 2; i++)
+        if (active(S, i) && over(S.p[i].x, S.p[i].y, PW, PH, bx + 2, by + 6, w - 4, 4)) {
+          cnt[i] = 1;
+          for (const r of riders(S, i)) if (r < 2) cnt[r] = 1;
+        }
+      o.n = cnt[0] + cnt[1];
+      const was = o.on;
+      o.on = o.n >= need || (d.once && was) ? 1 : 0;
+      if (o.on && !was) S.ev.btn++;
+      if (o.on) on[d.id] = 1;
+    }
+    S.on = on;
+    for (let k = 0; k < L.o.length; k++) {
+      const d = L.o[k], o = S.o[k];
+      if (d.t === 'gate') {
+        let go = 0;
+        for (const c of d.by) if (on[c]) go = 1;
+        if (go) o.open = 1;
+        else if (o.open) {                                     // never close on top of someone
+          let clear = 1;
+          for (let i = 0; i < 2; i++) if (active(S, i) && over(S.p[i].x, S.p[i].y, PW, PH, d.x * T, d.y * T, d.w * T, d.h * T)) clear = 0;
+          if (clear) o.open = 0;
+        }
+      } else if (d.t === 'spring') {
+        if (o.hit) o.hit--;
+        for (let i = 0; i < 2; i++) {
+          const p = S.p[i];
+          if (active(S, i) && p.vy >= 0 && over(p.x, p.y, PW, PH, d.x * T + 1, d.y * T + 5, 8, 5)) {
+            p.vy = -SPRING; p.jmp = 0; p.coy = 0; p.gr = 0; o.hit = 12; S.ev.spring++;
+          }
+        }
+      }
+    }
+
+    // --- Key and door
+    const K = S.key;
+    for (let i = 0; i < 2 && K.by < 0; i++)
+      if (active(S, i) && over(S.p[i].x, S.p[i].y, PW, PH, K.x, K.y, T, T)) { K.by = i; S.ev.key++; }
+    if (K.by >= 0) {
+      const p = S.p[K.by];
+      K.x += (p.x - p.face * 12 - K.x) * 0.15; K.y += (p.y - 4 - K.y) * 0.15;
+      if (!S.open && atDoor(L, p)) { S.open = 1; S.ev.door++; }
+    }
+
+    // --- Things that hurt
+    for (let i = 0; i < 2; i++) {
+      const p = S.p[i];
+      if (!active(S, i)) continue;
+      if (p.y > ROWS * T + 6 || p.x + 4 < chaseX(S)) die(S);
+      for (let ty = Math.floor(p.y / T); ty <= Math.floor((p.y + PH - 1) / T); ty++)
+        for (let tx = Math.floor(p.x / T); tx <= Math.floor((p.x + PW - 1) / T); tx++) {
+          const c = ty >= 0 && ty < ROWS ? L.grid[ty * L.w + tx] : '';
+          if (c === '^' && over(p.x, p.y, PW, PH, tx * T + 2, ty * T + 5, 6, 5)) die(S);
+          if ((c === 'R' && i === 1 || c === 'B' && i === 0) && over(p.x, p.y, PW, PH, tx * T, ty * T + 4, T, 6)) die(S);
+        }
+      for (const d of L.o) if (d.t === 'saw') {
+        const [sx, sy] = sawPos(S, d);
+        if (over(p.x + 1, p.y + 1, PW - 2, PH - 2, sx - 6, sy - 6, 12, 12)) die(S);
+      }
+    }
+
+    if (S.phase === 'play' && !active(S, 0) && !active(S, 1)) { S.phase = 'win'; S.pt = 0; S.ev.win++; }
+    return S;
+  }
+  function atDoor(L, p) { return over(p.x, p.y, PW, PH, L.door[0] * T + 5, L.door[1] * T, 10, 20); }
+
+  return { T, ROWS, PW, PH, LEFT, RIGHT, JUMPB, RESTART, LEVELS, newLevel, step, active, sawPos, chaseX, atDoor: (S, i) => atDoor(LEVELS[S.lvl], S.p[i]) };
+})();
+
+// ===================== DRAWING, SOUND, MENUS AND ONLINE PLAY =====================
+(() => {
+  const $ = id => document.getElementById(id);
+  const cv = $('game'), ctx = cv.getContext('2d'), W = 320, H = 180;
+  const { T, PW, PH, LEVELS } = Sim;
+  const INK = '#3a2c55', GOLD = '#f2b01e', RED = '#e5484d', BLUE = '#2f7de1', PCOL = [RED, BLUE], PDARK = ['#a92c33', '#1c55a5'];
+  const SKY = ['#fbe9c6', '#d3efdc', '#fbdcd8', '#d7e6fb'], SKY2 = ['#f4dba8', '#bfe3cb', '#f4c8c3', '#c1d6f3'];
+  const GATE = ['#23895a', '#9a45c4', '#d9741a'];
+  const R = (c, x, y, w, h) => { ctx.fillStyle = c; ctx.fillRect(Math.round(x), Math.round(y), w, h); };
+
+  // ---------- Pixel font ----------
+  const FONT = {
+    A:'010101111101101', B:'110101110101110', C:'011100100100011', D:'110101101101110',
+    E:'111100110100111', F:'111100110100100', G:'011100101101011', H:'101101111101101',
+    I:'111010010010111', K:'101101110101101', L:'100100100100111', M:'101111111101101',
+    N:'110101101101101', O:'010101101101010', P:'110101110100100', R:'110101110101101',
+    S:'011100010001110', T:'111010010010010', U:'101101101101111', V:'101101101101010',
+    W:'101101111111101', Y:'101101010010010',
+    J:'001001001101010', Q:'010101101110011', X:'101101010101101', Z:'111001010100111',
+    0:'111101101101111', 1:'010110010010111', 2:'110001010100111', 3:'110001010001110',
+    4:'101101111001001', 5:'111100110001110', 6:'011100111101111', 7:'111001010010010',
+    8:'111101111101111', 9:'111101111001110', ':':'000010000010000', ' ':'000000000000000',
+    '!':'010010010000010', "'":'010010000000000', ',':'000000000010100', '?':'110001010000010',
+    '.':'000000000000010', '+':'000010111010000', '-':'000000111000000', '/':'001001010100100',
+    '^':'010111000000000',
+    '#':'101111101111101', '%':'101001010100101', '>':'100010001010100', '~':'101111111010000',
+  };
+  function text(s, x, y, sc = 1, col = INK, align = 'center') {
+    s = String(s).toUpperCase();
+    const w = s.length * 4 * sc - sc;
+    let x0 = Math.round(align === 'left' ? x : align === 'right' ? x - w : x - w / 2);
+    ctx.fillStyle = col;
+    for (const ch of s) {
+      const g = FONT[ch] || FONT[' '];
+      for (let b = 0; b < 15; b++) if (g[b] === '1') ctx.fillRect(x0 + (b % 3) * sc, y + ((b / 3) | 0) * sc, sc, sc);
+      x0 += 4 * sc;
+    }
+  }
+
+  // ---------- Sound ----------
+  let ac = null, muted = false;
+  function wake() { try { ac = ac || new (window.AudioContext || window.webkitAudioContext)(); if (ac.state === 'suspended') ac.resume(); } catch (e) {} }
+  function tone(f, d, type = 'square', v = 0.05, slide = 0, at = 0) {
+    if (!ac || muted || ac.state !== 'running') return;
+    const o = ac.createOscillator(), g = ac.createGain(), t = ac.currentTime + at;
+    o.type = type; o.frequency.setValueAtTime(f, t);
+    if (slide) o.frequency.exponentialRampToValueAtTime(Math.max(30, f + slide), t + d);
+    g.gain.setValueAtTime(v, t); g.gain.exponentialRampToValueAtTime(0.0005, t + d);
+    o.connect(g).connect(ac.destination); o.start(t); o.stop(t + d);
+  }
+  const tune = (ns, d, type, v) => ns.forEach((n, i) => tone(n, d * 1.6, type, v, 0, i * d));
+  const SFX = {
+    jump: () => tone(300, 0.13, 'square', 0.035, 260), spring: () => tone(220, 0.28, 'triangle', 0.12, 700),
+    key: () => tune([784, 988, 1319], 0.07, 'square', 0.05), door: () => tune([392, 523, 659], 0.09, 'triangle', 0.12),
+    btn: () => tone(180, 0.09, 'square', 0.06, 120), die: () => tone(420, 0.4, 'sawtooth', 0.07, -360),
+    enter: () => tone(523, 0.1, 'triangle', 0.1, 260), win: () => tune([523, 659, 784, 1047, 784, 1047], 0.1, 'square', 0.05),
+    land: () => tone(120, 0.04, 'triangle', 0.05),
+  };
+
+  // ---------- Buttons on keyboard and screen ----------
+  const keys = new Set(); let touch = 0;
+  const bits = (l, r, j) => (l.some(k => keys.has(k)) ? 1 : 0) | (r.some(k => keys.has(k)) ? 2 : 0) | (j.some(k => keys.has(k)) ? 4 : 0);
+  let retry = 0;                                  // frames left to hold the "restart" bit
+  const mine = () => window.__bot ? window.__bot(net.cur + DELAY) : bits(['KeyA', 'ArrowLeft'], ['KeyD', 'ArrowRight'], ['KeyW', 'ArrowUp', 'Space']) | touch | (retry > 0 ? 8 : 0);
+  addEventListener('keydown', e => {
+    wake();
+    if (document.activeElement === $('codeIn')) { if (e.key === 'Enter') $('bJoin').click(); return; }
+    if (screen === 'game') {
+      if (/^(Arrow|Space)/.test(e.code)) e.preventDefault();
+      if (e.repeat) return;
+      if (e.code === 'KeyR') retry = 6;
+      if (e.code === 'Escape') toLevels();
+      if (/^Digit[1-5]$/.test(e.code)) say(+e.code[5] - 1);
+      if (document.activeElement && document.activeElement.blur) document.activeElement.blur();
+    }
+    if (e.code === 'KeyM') muted = !muted;
+    keys.add(e.code);
+  });
+  addEventListener('keyup', e => keys.delete(e.code));
+  addEventListener('blur', () => { keys.clear(); touch = 0; });
+  addEventListener('pointerdown', wake);
+  const coarse = matchMedia('(pointer: coarse)').matches;
+  for (const b of $('touch').querySelectorAll('button')) {
+    const v = +b.dataset.b || 0;
+    const off = () => { touch &= ~v; b.classList.remove('on'); };
+    b.addEventListener('pointerdown', e => { e.preventDefault(); if (v) touch |= v; else say(+b.dataset.say - 1); b.classList.add('on'); });
+    for (const t of ['pointerup', 'pointercancel', 'pointerleave']) b.addEventListener(t, off);
+  }
+  addEventListener('contextmenu', e => { if (e.target.closest('#touch')) e.preventDefault(); });
+
+  // ---------- Which screen we're on ----------
+  let screen = 'menu', mode = null, S = null, me = 0;    // mode: 'host', 'guest' or 'local'
+  function show(s) {
+    screen = s;
+    $('menu').hidden = s !== 'menu'; $('room').hidden = s !== 'room'; $('levels').hidden = s !== 'levels';
+    $('hud').hidden = s !== 'game'; $('end').hidden = true; $('touch').hidden = !(s === 'game' && coarse && mode !== 'local');
+    keys.clear(); touch = 0; retry = 0;
+    if (s === 'levels') drawGrid();
+  }
+  const done = new Set();
+  try { for (const n of JSON.parse(localStorage.getItem('buddyhop-done') || '[]')) done.add(n); } catch (e) {}
+  function markDone(i) {
+    if (done.has(i)) return;
+    done.add(i); try { localStorage.setItem('buddyhop-done', JSON.stringify([...done])); } catch (e) {}
+  }
+  function drawGrid() {
+    const g = $('grid'); g.textContent = '';
+    LEVELS.forEach((L, i) => {
+      const b = document.createElement('button');
+      b.className = 'btn' + (done.has(i) ? ' done' : ''); b.textContent = (i + 1) + ' ' + L.n;
+      b.disabled = mode === 'guest'; b.onclick = () => go(i);
+      g.append(b);
+    });
+    $('levMsg').textContent = mode === 'guest' ? 'Your friend picks the level' : done.size ? 'Green = beaten' : 'Start with level 1!';
+  }
+  function go(lvl) {
+    if (mode === 'host') { if (!conn || !conn.open) return; begin(++net.e, lvl); send({ t: 'go', e: net.e, l: lvl }); }
+    else if (mode === 'local') { S = Sim.newLevel(lvl); show('game'); fxReset(); }
+  }
+  function toLevels() {
+    if (mode === 'guest') send({ t: 'menu' });
+    else if (mode === 'host') { net.e++; send({ t: 'menu', e: net.e }); }
+    if (mode !== 'guest') { S = null; show('levels'); }
+  }
+  function toMenu(msg) { closeNet(); mode = null; S = null; show('menu'); $('menuMsg').textContent = msg || ''; }
+
+  // ---------- Online: finding each other (PeerJS, browser to browser) ----------
+  const PREFIX = 'buddyhop-coop-v1-', PEER_OPTS = window.PEER_OPTS || {};   // {} = the free PeerJS server
+  const CHARS = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+  let peer = null, conn = null, code = '', status = '', heard = 0, joinTimer = 0;
+  function haveNet() { if (window.Peer) return true; $('menuMsg').textContent = 'Online play needs internet'; return false; }
+  function host() {
+    if (!haveNet()) return;
+    closeNet(); mode = 'host'; me = 0; status = 'OPENING ROOM...'; $('roomMsg').textContent = ''; $('bCopy').hidden = false;
+    code = ''; for (let i = 0; i < 4; i++) code += CHARS[(Math.random() * CHARS.length) | 0];
+    show('room');
+    const pr = peer = new Peer(PREFIX + code, PEER_OPTS);
+    pr.on('open', () => { if (screen === 'room') status = 'WAITING FOR YOUR FRIEND...'; });
+    pr.on('connection', c => {
+      if (conn && conn.open && performance.now() - heard < 2500) {
+        c.on('open', () => { c.send({ t: 'full' }); setTimeout(() => c.close(), 500); });
+        return;
+      }
+      if (conn) { const o = conn; conn = null; o.close(); }
+      wire(c);
+    });
+    pr.on('disconnected', () => setTimeout(() => { if (peer === pr && !pr.destroyed) pr.reconnect(); }, 1500));
+    pr.on('error', err => {
+      if (peer !== pr) return;
+      if (err.type === 'unavailable-id' && status === 'OPENING ROOM...') return host();   // code taken, pick another
+      if (!conn) status = 'PROBLEM: ' + String(err.type || 'NETWORK').replace(/-/g, ' ');
+    });
+  }
+  function join(c) {
+    if (!haveNet()) return;
+    closeNet(); mode = 'guest'; me = 1; code = c; status = 'CONNECTING...'; $('roomMsg').textContent = ''; $('bCopy').hidden = true;
+    show('room');
+    const pr = peer = new Peer(undefined, PEER_OPTS);
+    pr.on('open', () => { if (peer === pr && !conn) wire(pr.connect(PREFIX + code, { reliable: false, serialization: 'json' })); });
+    pr.on('error', err => {
+      if (peer !== pr || (conn && conn.open)) return;
+      toMenu(err.type === 'peer-unavailable' ? 'No room with that code. Check it and try again' : 'Could not connect (' + String(err.type).replace(/-/g, ' ') + ')');
+    });
+    joinTimer = setTimeout(() => { if (peer === pr && !(conn && conn.open)) toMenu('Could not reach your friend. Try another Wi-Fi or a hotspot'); }, 25000);
+  }
+  function wire(c) {
+    conn = c;
+    c.on('open', () => {
+      if (conn !== c) return;
+      clearTimeout(joinTimer); heard = performance.now(); SFX.key();
+      if (mode === 'host') { net.e++; send({ t: 'menu', e: net.e }); }
+      S = null; show('levels');
+    });
+    c.on('data', m => { if (conn === c && m && typeof m === 'object') onMsg(m); });
+    c.on('close', () => { if (conn === c) lost(); });
+  }
+  function lost() {
+    conn = null;
+    if (mode === 'host') { S = null; status = 'FRIEND LEFT. SAME CODE STILL WORKS'; show('room'); }
+    else if (mode === 'guest') toMenu('Your friend left the room');
+  }
+  function send(m) { if (conn && conn.open) { try { conn.send(m); } catch (e) {} } }
+  function closeNet() {
+    clearTimeout(joinTimer);
+    const c = conn, p = peer; conn = peer = null;
+    if (c) { try { if (c.open) c.send({ t: 'bye' }); } catch (e) {} setTimeout(() => c.close(), 200); }
+    if (p) setTimeout(() => p.destroy(), c ? 300 : 0);
+  }
+  addEventListener('pagehide', () => send({ t: 'bye' }));
+  setInterval(() => {
+    send({ t: 'p' });                                                // "still here"
+    if (conn && conn.open && performance.now() - heard > 15000) { const c = conn; lost(); c.close(); }
+  }, 1000);
+
+  // ---------- Online: keeping both games the same ----------
+  // Each browser runs the whole game and only button presses are sent. We guess that the friend keeps
+  // holding the same buttons. If the guess was wrong, we rewind to that frame and replay it.
+  const DELAY = 2, MAX_AHEAD = 24, RING = 64;
+  const net = { e: 0, cur: 0, last: 0, in: [[], []], used: [], st: [], back: Infinity, theirs: 0, theirAdv: 0, skip: 0, hash: 60, hashes: {}, early: [], stall: 0, rewinds: 0, resyncs: 0 };
+  function begin(e, lvl) {
+    Object.assign(net, { e, cur: 0, last: DELAY - 1, in: [[], []], used: [], st: [], back: Infinity, theirs: 0, theirAdv: 0, skip: 0, hash: 60, hashes: {}, stall: 0 });
+    for (let f = 0; f < DELAY; f++) net.in[0][f] = net.in[1][f] = 0;
+    S = Sim.newLevel(lvl); show('game'); fxReset();
+    const q = net.early; net.early = [];
+    for (const m of q) onMsg(m);
+  }
+  function onMsg(m) {
+    heard = performance.now();
+    const f = m.f | 0;
+    if (m.t === 'i') {
+      if (m.e > net.e) { if (net.early.length < 600) net.early.push(m); return; }
+      if (m.e !== net.e || screen !== 'game' || f < 0) return;
+      const q = net.in[1 - me];
+      q[f] = m.b & 15; net.theirs = Math.max(net.theirs, m.c | 0); net.theirAdv = +m.a || 0;
+      while (q[net.last + 1] !== undefined) {
+        net.last++;
+        if (net.last < net.cur && net.used[net.last] !== q[net.last]) net.back = Math.min(net.back, net.last);
+      }
+    } else if (m.t === 'h') { if (mode === 'host' && m.e === net.e) { net.hashes[f] = m.h; checkHash(f); } }
+    else if (m.t === 'go') { if (mode === 'guest' && LEVELS[m.l]) begin(m.e | 0, m.l | 0); }
+    else if (m.t === 'menu') {
+      if (mode === 'guest') { if (m.e >= net.e) { net.e = m.e; S = null; show('levels'); } }
+      else if (screen === 'game') toLevels();
+    }
+    else if (m.t === 'say') bubble(1 - me, m.n | 0);
+    else if (m.t === 'full') toMenu('That room already has two players');
+    else if (m.t === 'bye') { const c = conn; lost(); if (c) c.close(); }
+  }
+  const hashOf = s => { let h = 5381; for (let i = 0; i < s.length; i++) h = (h * 33 ^ s.charCodeAt(i)) | 0; return h; };
+  function checkHash(f) {
+    const a = net.hashes[f], b = net.hashes['m' + f];
+    if (a === undefined || b === undefined) return;
+    delete net.hashes[f]; delete net.hashes['m' + f];
+    if (a !== b && S) { net.resyncs++; go(S.lvl); }                 // should never happen; restart the level together
+  }
+  const theirInput = f => net.in[1 - me][Math.min(f, net.last)];
+  function runFrame() {
+    const f = net.cur, o = theirInput(f), m = net.in[me][f];
+    net.st[f % RING] = JSON.stringify(S); net.used[f] = o;
+    S = me ? Sim.step(S, o, m) : Sim.step(S, m, o);
+    net.cur++;
+  }
+  function netTick() {
+    if (net.cur - net.last > MAX_AHEAD) { net.stall++; return; }      // friend is too far behind: wait
+    net.stall = 0;
+    const adv = net.cur - net.theirs;
+    if (++net.skip > 8 && (adv - net.theirAdv) / 2 > 1) { net.skip = 0; return; }   // we're running ahead: ease off
+    const f = net.cur + DELAY, b = mine();
+    net.in[me][f] = b; if (retry) retry--;
+    send({ t: 'i', e: net.e, f, b, c: net.cur, a: adv });
+    if (net.back < net.cur) {
+      const end = net.cur; net.rewinds++;
+      net.cur = net.back; S = JSON.parse(net.st[net.back % RING]);
+      while (net.cur < end) runFrame();
+    }
+    net.back = Infinity;
+    runFrame();
+    while (net.hash <= net.last && net.hash < net.cur) {
+      const h = hashOf(net.st[net.hash % RING]);
+      if (me) send({ t: 'h', e: net.e, f: net.hash, h }); else { net.hashes['m' + net.hash] = h; checkHash(net.hash); }
+      net.hash += 60;
+    }
+  }
+  function localTick() {
+    const r = retry > 0 ? 8 : 0; if (retry) retry--;
+    S = Sim.step(S, bits(['KeyA'], ['KeyD'], ['KeyW', 'Space']) | r, bits(['ArrowLeft'], ['ArrowRight'], ['ArrowUp']));
+  }
+
+  // ---------- Quick messages (keys 1 to 5) ----------
+  const SAY = ['1', '2', '3', 'GO!', '~'];
+  const bub = [{ n: 0, t: 0 }, { n: 0, t: 0 }];
+  function bubble(i, n) { if (SAY[n]) { bub[i] = { n, t: 70 }; tone(500 + n * 90, 0.08, 'triangle', 0.1); } }
+  function say(n) { if (mode === 'local' || screen !== 'game') return; bubble(me, n); send({ t: 'say', n }); }
+
+  // ---------- Effects: watch the event counters and react when they go up ----------
+  let seen = {}, parts = [], tick = 0, cam = 0, shownLvl = -1, lvlT = 0, shake = 0;
+  function fxReset() { seen = S ? { ...S.ev } : {}; parts = []; shownLvl = -1; }
+  function puff(x, y, col, n, v) { for (let i = 0; i < n; i++) { const a = Math.random() * 6.3, s = Math.random() * v; parts.push({ x, y, vx: Math.cos(a) * s, vy: Math.sin(a) * s - 0.6, t: 20 + Math.random() * 25, c: col }); } }
+  function effects() {
+    for (const k in S.ev) {
+      if (S.ev[k] <= (seen[k] || 0)) continue;
+      seen[k] = S.ev[k]; SFX[k] && SFX[k]();
+      if (k === 'die') { shake = 12; S.p.forEach((p, i) => { if (Sim.active(S, i)) puff(p.x + 5, p.y + 6, PCOL[i], 18, 2.4); }); }
+      if (k === 'key') puff(S.key.x + 5, S.key.y + 5, GOLD, 12, 1.6);
+      if (k === 'win') { markDone(S.lvl); const d = LEVELS[S.lvl].door; for (const c of [RED, BLUE, GOLD, '#23895a']) puff(d[0] * T + 10, d[1] * T, c, 14, 3); }
+    }
+    if (S.lvl !== shownLvl) { shownLvl = S.lvl; lvlT = 0; cam = -1; }
+    lvlT++;
+    for (const p of parts) { p.x += p.vx; p.y += p.vy; p.vy += 0.09; p.t--; }
+    parts = parts.filter(p => p.t > 0);
+    if (shake) shake--;
+  }
+
+  // ---------- Drawing ----------
+  function buddy(x, y, i, face, walk, air, half) {
+    x = Math.round(x); y = Math.round(y);
+    const c = PCOL[i], d = PDARK[i], lift = air ? 1 : 0;
+    if (i === 0) { R(c, x + 1, y - 2, 2, 3); R(c, x + 7, y - 2, 2, 3); } else { R(d, x + 4, y - 2, 2, 2); R(c, x + 3, y - 4, 4, 2); }
+    R(c, x + 1, y, 8, 10); R(c, x, y + 1, 10, 8);
+    if (half) { R(BLUE, x + 5, y, 4, 10); R(BLUE, x + 5, y + 1, 5, 8); }
+    R(d, x + 1, y + 9, 8, 1);
+    const k = walk ? (tick >> 2) & 1 : 0;
+    R(d, x + 1 + lift, y + 10, 3, k ? 1 : 2); R(half ? PDARK[1] : d, x + 6 - lift, y + 10, 3, walk && !k ? 1 : 2);
+    const ex = face > 0 ? 4 : 1;
+    R('#fff', x + ex, y + 3, 2, 3); R('#fff', x + ex + 3, y + 3, 2, 3);
+    const px = face > 0 ? 1 : 0; R('#221833', x + ex + px, y + 4, 1, 2); R('#221833', x + ex + 3 + px, y + 4, 1, 2);
+  }
+  function backdrop(n, off) {
+    R(SKY[n % 4], 0, 0, W, H);
+    ctx.fillStyle = SKY2[n % 4];
+    for (let i = -1; i < 7; i++) {                                    // soft hills
+      const x = Math.round(i * 64 - (off * 0.3) % 64);
+      for (let s = 0; s < 6; s++) ctx.fillRect(x + s * 5, 158 - s * 6 - ((i & 1) * 10), 64 - s * 10, 40);
+    }
+  }
+  function keyIcon(x, y) {
+    x = Math.round(x); y = Math.round(y);
+    R(INK, x, y + 1, 7, 7); R(INK, x + 5, y + 3, 6, 5); R(GOLD, x + 1, y + 2, 5, 5); R(SKY[0], x + 3, y + 4, 1, 1); R(GOLD, x + 6, y + 4, 4, 1); R(GOLD, x + 8, y + 5, 1, 2);
+  }
+  function drawGame() {
+    const L = LEVELS[S.lvl], act = [0, 1].filter(i => Sim.active(S, i));
+    let c = act.length ? act.reduce((a, i) => a + S.p[i].x + 5, 0) / act.length - W / 2 : L.door[0] * T - W / 2;
+    c = Math.max(0, Math.min(L.pw - W, c));
+    cam = cam < 0 ? c : Math.abs(c - cam) > 1 ? cam + (c - cam) * 0.15 : cam;
+    const cx = Math.round(cam) + (shake ? (shake & 2 ? 1 : -1) : 0);
+    backdrop(S.lvl, cx);
+    ctx.save(); ctx.translate(-cx, 0);
+
+    // door
+    const dx = L.door[0] * T, dy = L.door[1] * T;
+    R(INK, dx, dy - 2, 20, 22); R(S.open ? '#fff3c4' : '#9a6a3c', dx + 2, dy, 16, 20);
+    if (!S.open) { R('#7d532c', dx + 9, dy, 2, 20); R(INK, dx + 8, dy + 8, 4, 4); R(GOLD, dx + 9, dy + 9, 2, 5); }
+    else {
+      S.p.forEach((p, i) => { if (p.in) R(PCOL[i], dx + 4 + i * 7, dy + 11, 5, 9); });
+      if ((tick >> 4) & 1 && S.phase === 'play') { R(INK, dx + 9, dy - 12, 2, 7); R(INK, dx + 7, dy - 10, 6, 2); R(INK, dx + 8, dy - 11, 4, 1); }
+    }
+
+    // tiles
+    const x0 = Math.max(0, Math.floor(cx / T)), x1 = Math.min(L.w - 1, Math.floor((cx + W) / T));
+    const at = (x, y) => y < 0 ? '#' : L.grid[y * L.w + x] || '';
+    for (let y = 0; y < 18; y++) for (let x = x0; x <= x1; x++) {
+      const k = at(x, y), X = x * T, Y = y * T;
+      if (k === '#') {
+        R('#4b3b6b', X, Y, T, T);
+        if (at(x, y - 1) !== '#') { R('#8a72b5', X, Y, T, 2); R('#3a2c55', X, Y + 2, T, 1); }
+        else if ((x * 7 + y * 5) % 11 === 0) R('#574579', X + 3, Y + 3, 3, 2);
+      } else if (k === '^') { ctx.fillStyle = INK; for (let s = 0; s < 5; s++) { ctx.fillRect(X + (s >> 1), Y + 9 - s, 5 - 2 * (s >> 1), 1); ctx.fillRect(X + 5 + (s >> 1), Y + 9 - s, 5 - 2 * (s >> 1), 1); } }
+      else if (k === 'r' || k === 'b') {
+        const i = k === 'r' ? 0 : 1; R(PDARK[i], X, Y, T, T); R(PCOL[i], X, Y, T, 7);
+        ctx.fillStyle = 'rgba(255,255,255,.55)'; if (i) { ctx.fillRect(X + 4, Y + 2, 2, 4); ctx.fillRect(X + 3, Y + 3, 4, 2); } else { ctx.fillRect(X + 3, Y + 2, 1, 4); ctx.fillRect(X + 6, Y + 2, 1, 4); }
+      } else if (k === 'R' || k === 'B') {
+        const i = k === 'R' ? 0 : 1, w = ((tick >> 4) + x) & 1; R(PCOL[i], X, Y + 3, T, 7); R(i ? '#8cc2ff' : '#ffa9a4', X + w * 5, Y + 3, 5, 1); R(PCOL[i], X + w * 5, Y + 2, 5, 1);
+      }
+    }
+
+    // things that do something
+    L.o.forEach((d, k) => {
+      const o = S.o[k], X = d.x * T, Y = d.y * T, w = (d.w || 1) * T, h = (d.h || 1) * T;
+      if (d.t === 'gate') {
+        const col = GATE[L.pow[d.by[0]]];
+        if (o.open) { R(col, X, Y, w, 3); R(col, X, Y + h - 2, w, 2); }
+        else { R(INK, X, Y, w, h); for (let y = 0; y < h; y += 5) R(col, X + 1, Y + y + 1, w - 2, 3); }
+      } else if (d.t === 'btn') {
+        const col = GATE[L.pow[d.id]]; R(INK, X, Y + 8, w, 2); R(col, X + 2, Y + (o.on ? 7 : 4), w - 4, o.on ? 1 : 4);
+        if (d.need > 1 && !o.on) text(o.n + '/' + d.need, X + w / 2, Y - 6);
+      } else if (d.t === 'lift') {
+        const gy = d.by ? GATE[L.pow[d.by] || 0] : '#d9741a';
+        R(INK, o.x, o.y, w, h); R(gy, o.x + 1, o.y + 1, w - 2, 3);
+        if (d.need) text(o.n + '/' + d.need, o.x + w / 2, o.y + 5 - 1, 1, '#fff'); else text('^', o.x + w / 2, o.y + 5, 1, '#fff');
+      } else if (d.t === 'block') {
+        R(INK, o.x, o.y, w, h); R('#e3b778', o.x + 1, o.y + 1, w - 2, h - 2); R('#c69350', o.x + 1, o.y + h - 4, w - 2, 3);
+        text(Math.max(0, d.need - o.n) || 'GO', o.x + w / 2, o.y + 5, d.need > o.n ? 2 : 1);
+      } else if (d.t === 'spring') {
+        const u = o.hit > 6 ? 5 : 0; R(INK, X, Y + 8, 10, 2); R('#8a72b5', X + 3, Y + 5 - u, 4, 3 + u); R('#23895a', X, Y + 4 - u, 10, 2);
+      } else if (d.t === 'saw') {
+        const [sx, sy] = Sim.sawPos(S, d), x = Math.round(sx), y = Math.round(sy), a = (tick >> 2) & 1;
+        R('#8a72b5', X + 5, Y + 5 + Math.min(0, d.dy * T), 1, Math.abs(d.dy * T));
+        R(INK, x - 5, y - 5, 10, 10); if (a) { R(INK, x - 7, y - 2, 14, 4); R(INK, x - 2, y - 7, 4, 14); } else { R(INK, x - 6, y - 6, 4, 4); R(INK, x + 2, y - 6, 4, 4); R(INK, x - 6, y + 2, 4, 4); R(INK, x + 2, y + 2, 4, 4); }
+        R('#d6cfe3', x - 3, y - 3, 6, 6); R(INK, x - 1, y - 1, 2, 2);
+      }
+    });
+
+    // rope, players, key
+    if (S.phase !== 'dead') {
+      if (L.rope && act.length === 2) {
+        const [a, b] = S.p, dd = Math.hypot(b.x - a.x, b.y - a.y), sag = Math.max(0, L.rope - dd) * 0.35;
+        for (let i = 0; i <= 24; i++) { const k = i / 24; R('#9a6a3c', a.x + 4 + (b.x - a.x) * k, a.y + 6 + (b.y - a.y) * k + sag * 4 * k * (1 - k) * 0.5, 2, 2); }
+      }
+      for (const i of act) { const p = S.p[i]; buddy(p.x, p.y, i, p.face, p.gr && Math.abs(p.vx) > 0.3, !p.gr, L.shared); }
+    }
+    keyIcon(S.key.x, S.key.y + (S.key.by < 0 ? Math.sin(tick / 14) * 1.5 : 0));
+    for (const i of act) {
+      const p = S.p[i], b = bub[i];
+      if (b.t > 0) { const w = SAY[b.n].length * 8 + 4; R(INK, p.x + 5 - w / 2, p.y - 20, w, 15); R('#fff', p.x + 6 - w / 2, p.y - 19, w - 2, 13); text(SAY[b.n], p.x + 6, p.y - 17, 2, b.n === 4 ? RED : INK); }
+      else if (mode !== 'local' && i === me && !L.shared && lvlT < 200 && S.phase === 'play') text('YOU', p.x + 5.5, p.y - 12, 1, PDARK[i]);
+    }
+    for (const q of parts) R(q.c, q.x, q.y, 2, 2);
+    if (L.chase) {
+      const X = Math.round(Sim.chaseX(S));
+      if (X > cx - 20) { R(INK, cx - 5, 0, X - cx + 5, H); for (let y = 0; y < H; y += 12) { const o = ((y / 12 + (tick >> 2)) & 1) * 3; R(INK, X, y + 2, 4 + o, 8); R(INK, X, y + 4, 7 + o, 4); } R('#fff', X - 14, 70, 5, 7); R('#fff', X - 5, 70, 5, 7); R(RED, X - 11, 73, 2, 3); R(RED, X - 2, 73, 2, 3); }
+    }
+    ctx.restore();
+
+    // words on top
+    const plate = (s, y, sc, col = INK) => { const w = s.length * 4 * sc + 8; R('rgba(255,250,240,.9)', W / 2 - w / 2, y - 4, w, 5 * sc + 8); text(s, W / 2 + sc / 2, y, sc, col); };
+    if (S.phase === 'play' && lvlT < 420) {
+      plate((S.lvl + 1) + '. ' + L.n, 27, 2);
+      plate(L.shared && mode !== 'local' ? (me ? 'SHARED BODY: YOU ONLY JUMP' : 'SHARED BODY: YOU ONLY RUN') : L.hint, 47, 1);
+    } else if (S.phase === 'play' && S.open) {
+      const w = S.p.findIndex(p => p.in);
+      if (w >= 0) plate('WAITING FOR ' + (w ? 'RED' : 'BLUE'), 30, 1);
+      else if (act.some(i => Sim.atDoor(S, i))) plate('JUMP IN THE DOORWAY TO GO IN', 30, 1);
+    }
+    if (S.phase === 'dead') plate('OOPS!', 60, 3, '#b3262c');
+    if (S.phase === 'win') plate('LEVEL CLEAR!', 60, 3);
+    if (S.phase === 'end') {
+      R('rgba(255,250,240,.94)', 50, 30, 220, 112); text('YOU BEAT', 160, 44, 3); text('BUDDY HOP!', 160, 66, 3, RED);
+      const s = Math.floor(S.time / 60); text('TIME ' + Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0') + '   OOPSIES ' + S.deaths, 160, 94, 1);
+      buddy(140, 106, 0, 1, true); buddy(170, 106, 1, -1, true);
+      $('end').hidden = mode === 'guest';
+    }
+    if (mode !== 'local' && net.stall > 40) plate('WAITING FOR YOUR FRIEND...', 90, 1);
+  }
+  function drawMenus() {
+    backdrop(screen === 'levels' ? 1 : 0, tick / 3);
+    R('#4b3b6b', 0, 166, W, 14); R('#8a72b5', 0, 166, W, 2);
+    if (screen === 'levels') { text('PICK A LEVEL', 160, 20, 3); return; }
+    if (screen === 'menu') {
+      text('BUDDY HOP', 57, 24, 6, INK, 'left'); text('BUDDY', 55, 22, 6, RED, 'left'); text('HOP', 199, 22, 6, BLUE, 'left');
+      text('A CO-OP PUZZLE FOR TWO', 160, 59, 1);
+      const j = Math.abs(Math.sin(tick / 16)) * 12; buddy(30, 154, 0, 1); buddy(30, 142 - j, 1, 1, false, j > 1); keyIcon(284, 146 + Math.sin(tick / 14) * 2); buddy(268, 154, 1, 1, false);
+      return;
+    }
+    text(mode === 'host' ? 'YOUR ROOM CODE' : 'JOINING ROOM', 160, 26, 2); text(code, 160, 46, 8, mode === 'host' ? RED : BLUE); text(status, 160, 100, 1);
+    buddy(mode === 'host' ? 140 : 170, 154, mode === 'host' ? 0 : 1, mode === 'host' ? 1 : -1);
+  }
+
+  // ---------- Main loop: 60 game frames per second on any screen ----------
+  let prev = performance.now(), acc = 0;
+  function frame(t) {
+    acc = Math.min(acc + (t - prev) * 0.06, 6); prev = t;
+    while (acc >= 1) {
+      acc--; tick++;
+      for (const b of bub) if (b.t) b.t--;
+      if (screen === 'game' && S) { if (mode === 'local') localTick(); else netTick(); if (S) effects(); }
+    }
+    if (screen === 'game' && S) drawGame(); else drawMenus();
+    requestAnimationFrame(frame);
+  }
+
+  // ---------- Menu buttons ----------
+  $('bHost').onclick = host;
+  $('bJoin').onclick = () => { const c = $('codeIn').value.trim().toUpperCase(); if (c.length === 4) join(c); else $('menuMsg').textContent = 'Type the 4-letter code first'; };
+  $('bLocal').onclick = () => { closeNet(); mode = 'local'; show('levels'); };
+  $('bLeave').onclick = $('bLeave2').onclick = () => toMenu();
+  $('bRetry').onclick = e => { retry = 6; e.currentTarget.blur(); };
+  $('bLevels').onclick = $('bAgain').onclick = toLevels;
+  $('bCopy').onclick = async () => {
+    const web = /^http/.test(location.protocol), s = web ? location.href.split('#')[0] + '#' + code : code;
+    try { await navigator.clipboard.writeText(s); $('roomMsg').textContent = web ? 'Link copied. Send it to your friend!' : 'Code copied. Send it to your friend!'; }
+    catch (e) { $('roomMsg').textContent = 'Send your friend the code ' + code; }
+  };
+  window.__game = { net, get S() { return S; }, get screen() { return screen; }, get code() { return code; } };   // for testing
+  requestAnimationFrame(frame);
+  const h = location.hash.slice(1).toUpperCase();
+  if (/^[A-Z0-9]{4}$/.test(h)) { history.replaceState(null, '', location.pathname + location.search); $('codeIn').value = h; join(h); }
+})();
+</script>
+</body>
+</html>
